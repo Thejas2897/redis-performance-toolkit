@@ -1,0 +1,157 @@
+groups:
+  - name: redis_cluster_alerts
+    interval: 30s
+    rules:
+
+      # ── Connectivity ────────────────────────────────────────────────────
+
+      - alert: RedisNodeDown
+        expr: up{job="redis-cluster"} == 0
+        for: 30s
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Redis node {{ $labels.instance }} is down"
+          description: "Prometheus cannot scrape metrics from Redis node {{ $labels.instance }}. The node may have crashed or the exporter is unreachable."
+
+      - alert: RedisClusterUnhealthy
+        expr: redis_cluster_state != 1
+        for: 30s
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Redis cluster is in an unhealthy state on {{ $labels.instance }}"
+          description: "redis_cluster_state is {{ $value }} (expected 1 = ok). This indicates a node failure, split-brain, or slot assignment issue."
+
+      - alert: RedisClusterSlotsNotOk
+        expr: redis_cluster_slots_ok < 16384
+        for: 1m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Redis cluster has {{ $value }} OK slots (expected 16384)"
+          description: "Some hash slots are in a non-OK state. Writes to affected slots will fail until slots are reassigned."
+
+      # ── Connection flood ────────────────────────────────────────────────
+
+      - alert: RedisConnectionFlood
+        expr: redis_connected_clients > 500
+        for: 2m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Redis node {{ $labels.instance }} has {{ $value }} active connections"
+          description: |
+            Connection count exceeds 500. At QiCAP, ~1800 connections caused p99 latency
+            to spike from 0.89ms to 18.4ms. Root cause: unbounded connection pool.
+            Fix: set max_connections = min(workers * 2, 200) in client config.
+
+      - alert: RedisConnectionFloodCritical
+        expr: redis_connected_clients > 1000
+        for: 1m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Redis node {{ $labels.instance }} has {{ $value }} connections — critical flood threshold"
+          description: "Immediate action required. Redis event loop overhead becomes dominant above 1000 connections."
+
+      # ── Memory ──────────────────────────────────────────────────────────
+
+      - alert: RedisMemoryHigh
+        expr: (redis_memory_used_bytes / redis_memory_max_bytes) > 0.80
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Redis node {{ $labels.instance }} memory at {{ $value | humanizePercentage }}"
+          description: "Memory usage above 80% of maxmemory. With allkeys-lru policy, eviction is active. Monitor eviction rate."
+
+      - alert: RedisMemoryCritical
+        expr: (redis_memory_used_bytes / redis_memory_max_bytes) > 0.95
+        for: 2m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Redis node {{ $labels.instance }} memory at {{ $value | humanizePercentage }} — near limit"
+          description: "Memory above 95%. If maxmemory-policy is noeviction, writes will start returning OOM errors."
+
+      # ── Performance ─────────────────────────────────────────────────────
+
+      - alert: RedisSlowlogNonEmpty
+        expr: increase(redis_slowlog_length[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Slow queries detected on Redis node {{ $labels.instance }}"
+          description: |
+            redis_slowlog_length increased in the last 5 minutes. Common causes:
+            1. KEYS * command (O(N)) — replace with SCAN
+            2. Large SORT or SUNIONSTORE operations
+            3. Redis event loop saturation from too many connections
+            Check: redis-cli SLOWLOG GET 10
+
+      - alert: RedisCacheHitRateLow
+        expr: >
+          (
+            rate(redis_keyspace_hits_total[5m]) /
+            (rate(redis_keyspace_hits_total[5m]) + rate(redis_keyspace_misses_total[5m]))
+          ) < 0.80
+        for: 10m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Redis cache hit rate below 80% on {{ $labels.instance }}"
+          description: "Hit rate: {{ $value | humanizePercentage }}. Low hit rate may indicate TTL misconfiguration, cache stampede, or workload change."
+
+      # ── Replication ─────────────────────────────────────────────────────
+
+      - alert: RedisReplicationLagHigh
+        expr: redis_replication_lag > 0.1  # 100ms
+        for: 2m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Redis replication lag on {{ $labels.instance }} is {{ $value }}s"
+          description: |
+            Replication lag above 100ms. Possible causes:
+            - High write throughput saturating replication bandwidth
+            - Replica CPU/IO saturation
+            - Network congestion between master and replica
+            At QiCAP: 371% SET throughput increase under tuned config — monitor replica lag under peak load.
+
+      # ── Persistence ─────────────────────────────────────────────────────
+
+      - alert: RedisBgsaveInProgress
+        expr: redis_rdb_bgsave_in_progress == 1
+        for: 2m
+        labels:
+          severity: info
+          team: platform
+        annotations:
+          summary: "Redis BGSAVE in progress on {{ $labels.instance }}"
+          description: |
+            BGSAVE has been running for >2 minutes. The fork() call blocking during BGSAVE
+            was measured at ~49ms on a 50k-key dataset. Larger datasets will take longer.
+            If this fires frequently, consider reducing save frequency (save 3600 1) or
+            disabling RDB if Redis is used as a pure cache (save "").
+
+      - alert: RedisAofNotEnabled
+        expr: redis_aof_enabled == 0
+        for: 0m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "AOF is disabled on Redis node {{ $labels.instance }}"
+          description: "AOF should be enabled for production clusters with appendfsync=everysec. Without AOF, up to the last RDB snapshot period of writes can be lost on crash."

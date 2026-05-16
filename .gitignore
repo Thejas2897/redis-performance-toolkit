@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+*.pyo
+.env
+*.ndjson
+*.json.bak
+results/
+.pytest_cache/
+.venv/
+venv/
+dist/
+*.egg-info/

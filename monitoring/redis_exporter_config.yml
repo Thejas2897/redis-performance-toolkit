@@ -1,0 +1,67 @@
+# redis_exporter_config.yml — Prometheus redis_exporter configuration
+#
+# Used with: oliver006/redis_exporter
+# Docker run: docker run -d -p 9121:9121 \
+#   -e REDIS_ADDR=redis://localhost:7001 \
+#   oliver006/redis_exporter
+#
+# Metrics scraped from all 6 cluster nodes.
+# Add this file to your Prometheus scrape config.
+
+# Scrape all 6 cluster nodes
+# Each node exposes its own metrics — important for per-shard visibility
+
+scrape_configs:
+  - job_name: "redis-cluster"
+    static_configs:
+      - targets:
+          - "localhost:9121"   # Node 1 (7001)
+          - "localhost:9122"   # Node 2 (7002)
+          - "localhost:9123"   # Node 3 (7003)
+          - "localhost:9124"   # Node 4 (7004)
+          - "localhost:9125"   # Node 5 (7005)
+          - "localhost:9126"   # Node 6 (7006)
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+    metrics_path: /metrics
+
+# Key metrics to alert on:
+#
+# redis_connected_clients        — per node; alert if > 500 (approaching flood threshold)
+# redis_cluster_slots_ok         — should equal 16384
+# redis_cluster_state            — should equal 1 (ok)
+# redis_replication_lag          — replica lag; alert if > 100ms
+# redis_commands_processed_total — throughput per node
+# redis_slowlog_length           — alert if non-zero (indicates O(N) commands or saturation)
+# redis_memory_used_bytes        — alert if > 80% of maxmemory
+# redis_rdb_bgsave_in_progress   — 1 while BGSAVE fork is active (expect ~49ms spike)
+# redis_aof_enabled              — should be 1
+# redis_keyspace_hits_total      — cache hit rate = hits / (hits + misses)
+# redis_keyspace_misses_total
+
+# Sample AlertManager rules — see alert_rules.yml for full definitions
+
+# alert: RedisConnectionFlood
+#   expr: redis_connected_clients > 500
+#   for: 1m
+#   severity: warning
+#   annotation: "Node {{ $labels.instance }} has {{ $value }} connections (flood threshold: 1800)"
+
+# alert: RedisSlowlogNonEmpty
+#   expr: redis_slowlog_length > 0
+#   for: 2m
+#   severity: warning
+#   annotation: "Slow queries detected on {{ $labels.instance }} — check for KEYS * or O(N) commands"
+
+# alert: RedisMemoryHigh
+#   expr: (redis_memory_used_bytes / redis_memory_max_bytes) > 0.85
+#   for: 5m
+#   severity: warning
+#   annotation: "Redis node {{ $labels.instance }} memory at {{ $value | humanizePercentage }}"
+
+# alert: RedisClusterUnhealthy
+#   expr: redis_cluster_state != 1
+#   for: 30s
+#   severity: critical
+#   annotation: "Redis cluster state is not OK on {{ $labels.instance }}"
