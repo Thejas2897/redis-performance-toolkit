@@ -208,30 +208,6 @@ python migrate.py --src-host localhost --src-port 7001 --dst-host localhost --ds
 
 ---
 
-## Interview Talking Points
-
-### 1. The methodology story (most important)
-
-> "I didn't just read that appendfsync=everysec improves performance — I measured it on bare-metal hardware. p50 write latency dropped from 1.103ms to 0.127ms, a 9x reduction. SET throughput increased 371%. I also documented what *didn't* work — like the tcp-backlog change that had zero effect without the matching OS sysctl. Null results matter."
-
-### 2. The connection flood finding
-
-> "The bottleneck wasn't Redis — it was the client. An unbounded connection pool under high concurrency established ~1,800 simultaneous connections. Redis's event loop processes all readable file descriptors on every iteration. At 1,800 connections, the iteration overhead itself was adding 2–3ms per command. Capping the pool at 200 dropped p99 from 18ms to 1ms."
-
-### 3. SCAN vs KEYS (a test question that eliminates candidates)
-
-> "KEYS is O(N) and blocks Redis's single-threaded event loop for the full scan. On a 40,000-key node, that was 49ms of blocking — enough to break a 100ms SLO. SCAN is incremental, yields control between iterations, and never blocks. I replaced a KEYS-based health check probe and eliminated all slow-log entries."
-
-### 4. The backup design decision
-
-> "I chose DUMP/RESTORE over the built-in MIGRATE command because DUMP preserves internal encoding. A sorted set stored as a listpack uses 10x less memory than a skiplist. The idempotent DEL-before-RESTORE design means the restore is safe to re-run — the final state is always identical to the backup, regardless of how many times it runs."
-
-### 5. The production risk boundary (what separates a junior from a mid-level)
-
-> "I explicitly documented what I didn't test: hotspot key patterns, cross-slot operations, and replication lag under write saturation. An engineer who knows the limits of their own benchmarks is more trustworthy than one who presents everything as solved."
-
----
-
 ## What I'd Do Differently at Scale
 
 **1. Hotspot key testing**  
