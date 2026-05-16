@@ -180,7 +180,6 @@ async def run_benchmark(
     client = RedisCluster(
         host=startup_nodes[0]["host"],
         port=startup_nodes[0]["port"],
-        skip_full_coverage_check=True,
         decode_responses=True,
         max_connections=max(concurrency + 50, 200),
         socket_connect_timeout=5,
